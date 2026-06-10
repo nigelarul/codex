@@ -95,6 +95,29 @@
 - Custom path values must follow the plugin root convention and naming/namespacing rules.
 - This repo’s scaffold writes `.codex-plugin/plugin.json`; treat that as the manifest location this skill generates.
 
+# App JSON sample spec
+
+When `plugin.json` includes `"apps": "./.app.json"`, the companion app manifest maps app keys to
+connector metadata:
+
+```json
+{
+  "apps": {
+    "gmail": {
+      "id": "gmail",
+      "category": "Communication"
+    }
+  }
+}
+```
+
+## App manifest field guide
+
+- `apps` (`object`): Map of app keys to app metadata objects.
+- Each app object supports:
+  - `id` (`string`): Connector id. Required and must be non-empty.
+  - `category` (`string`, optional): Display category override for this app. When present, it must be non-empty.
+
 # Marketplace JSON sample spec
 
 `marketplace.json` depends on where the plugin should live. New plugin creation defaults to the
