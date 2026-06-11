@@ -217,7 +217,14 @@ fn project_plugin_load_outcome_for_auth(
     for plugin in &mut plugins {
         if apps_route_available {
             if plugin.is_active() && !plugin.apps.is_empty() {
-                plugin.mcp_servers.clear();
+                let app_declaration_names = plugin
+                    .apps
+                    .iter()
+                    .map(|app| app.name.as_str())
+                    .collect::<HashSet<_>>();
+                plugin
+                    .mcp_servers
+                    .retain(|name, _| !app_declaration_names.contains(name.as_str()));
             }
         } else {
             plugin.apps.clear();
@@ -1322,7 +1329,18 @@ impl PluginsManager {
                 event_name: hook.event_name,
             })
             .collect();
-        let apps = load_plugin_apps(source_path.as_path()).await;
+        let mut seen_app_connector_ids = HashSet::new();
+        let apps = load_plugin_apps(source_path.as_path())
+            .await
+            .into_iter()
+            .filter_map(|app| {
+                if seen_app_connector_ids.insert(app.connector_id.0.clone()) {
+                    Some(app.connector_id)
+                } else {
+                    None
+                }
+            })
+            .collect();
         let mut mcp_server_names = load_plugin_mcp_servers(source_path.as_path())
             .await
             .into_keys()

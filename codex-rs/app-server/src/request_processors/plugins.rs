@@ -130,6 +130,22 @@ fn share_context_for_source(
     }
 }
 
+fn app_connector_ids_from_declarations(
+    app_declarations: Vec<codex_plugin::AppDeclaration>,
+) -> Vec<codex_plugin::AppConnectorId> {
+    let mut seen_connector_ids = HashSet::new();
+    app_declarations
+        .into_iter()
+        .filter_map(|app| {
+            if seen_connector_ids.insert(app.connector_id.0.clone()) {
+                Some(app.connector_id)
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
 fn convert_configured_marketplace_plugin_to_plugin_summary(
     plugin: codex_core_plugins::ConfiguredMarketplacePlugin,
     shared_plugin_ids_by_local_path: &std::collections::BTreeMap<AbsolutePathBuf, String>,
@@ -1430,7 +1446,9 @@ impl PluginRequestProcessor {
                 .await;
         }
 
-        let plugin_apps = load_plugin_apps(result.installed_path.as_path()).await;
+        let plugin_apps = app_connector_ids_from_declarations(
+            load_plugin_apps(result.installed_path.as_path()).await,
+        );
         let auth = self.auth_manager.auth().await;
         let apps_needing_auth = self
             .plugin_apps_needing_auth_for_install(
@@ -1572,7 +1590,9 @@ impl PluginRequestProcessor {
                         .collect()
                 }
             } else {
-                let plugin_apps = load_plugin_apps(result.installed_path.as_path()).await;
+                let plugin_apps = app_connector_ids_from_declarations(
+                    load_plugin_apps(result.installed_path.as_path()).await,
+                );
                 self.plugin_apps_needing_auth_for_install(
                     &config,
                     is_chatgpt_auth,

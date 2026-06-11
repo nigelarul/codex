@@ -23,6 +23,7 @@ use codex_core_skills::loader::SkillRoot;
 use codex_core_skills::loader::load_skills_from_roots;
 use codex_exec_server::LOCAL_FS;
 use codex_plugin::AppConnectorId;
+use codex_plugin::AppDeclaration;
 use codex_plugin::LoadedPlugin;
 use codex_plugin::PluginCapabilitySummary;
 use codex_plugin::PluginHookSource;
@@ -847,7 +848,7 @@ fn default_mcp_config_paths(plugin_root: &Path) -> Vec<AbsolutePathBuf> {
     paths
 }
 
-pub async fn load_plugin_apps(plugin_root: &Path) -> Vec<AppConnectorId> {
+pub async fn load_plugin_apps(plugin_root: &Path) -> Vec<AppDeclaration> {
     if let Some(manifest) = load_plugin_manifest(plugin_root) {
         return load_apps_from_paths(
             plugin_root,
@@ -994,8 +995,8 @@ fn append_plugin_hook_file(
 async fn load_apps_from_paths(
     plugin_root: &Path,
     app_config_paths: Vec<AbsolutePathBuf>,
-) -> Vec<AppConnectorId> {
-    let mut connector_ids = Vec::new();
+) -> Vec<AppDeclaration> {
+    let mut app_declarations = Vec::new();
     for app_config_path in app_config_paths {
         let Ok(contents) = tokio::fs::read_to_string(app_config_path.as_path()).await else {
             continue;
@@ -1011,7 +1012,7 @@ async fn load_apps_from_paths(
             }
         };
 
-        connector_ids.extend(parsed.apps.into_values().filter_map(|app| {
+        app_declarations.extend(parsed.apps.into_iter().filter_map(|(name, app)| {
             if app.id.trim().is_empty() {
                 warn!(
                     plugin = %plugin_root.display(),
@@ -1019,13 +1020,14 @@ async fn load_apps_from_paths(
                 );
                 None
             } else {
-                Some(AppConnectorId(app.id))
+                Some(AppDeclaration {
+                    name,
+                    connector_id: AppConnectorId(app.id),
+                })
             }
         }));
     }
-    let mut seen_connector_ids = HashSet::new();
-    connector_ids.retain(|connector_id| seen_connector_ids.insert(connector_id.0.clone()));
-    connector_ids
+    app_declarations
 }
 
 pub async fn plugin_telemetry_metadata_from_root(
@@ -1050,6 +1052,22 @@ pub async fn plugin_telemetry_metadata_from_root(
     mcp_server_names.sort_unstable();
     mcp_server_names.dedup();
 
+    let mut seen_app_connector_ids = HashSet::new();
+    let app_connector_ids = load_apps_from_paths(
+        plugin_root.as_path(),
+        plugin_app_config_paths(plugin_root.as_path(), manifest_paths),
+    )
+    .await
+    .into_iter()
+    .filter_map(|app| {
+        if seen_app_connector_ids.insert(app.connector_id.0.clone()) {
+            Some(app.connector_id)
+        } else {
+            None
+        }
+    })
+    .collect();
+
     PluginTelemetryMetadata {
         plugin_id: plugin_id.clone(),
         remote_plugin_id: None,
@@ -1059,11 +1077,7 @@ pub async fn plugin_telemetry_metadata_from_root(
             description: None,
             has_skills,
             mcp_server_names,
-            app_connector_ids: load_apps_from_paths(
-                plugin_root.as_path(),
-                plugin_app_config_paths(plugin_root.as_path(), manifest_paths),
-            )
-            .await,
+            app_connector_ids,
         }),
     }
 }
