@@ -33,7 +33,10 @@ async fn list_discoverable_plugins_with_auth(
     auth: Option<&codex_login::CodexAuth>,
     loaded_plugin_app_connector_ids: &[String],
 ) -> anyhow::Result<Vec<DiscoverablePluginInfo>> {
-    let plugins_manager = PluginsManager::new(config.codex_home.to_path_buf());
+    let plugins_manager = PluginsManager::new_with_auth_mode(
+        config.codex_home.to_path_buf(),
+        auth.map(codex_login::CodexAuth::api_auth_mode),
+    );
     list_discoverable_plugins_with_manager_and_auth(
         config,
         &plugins_manager,
@@ -90,7 +93,10 @@ async fn list_tool_suggest_discoverable_plugins_filters_non_fallback_by_installe
     install_marketplace_plugin(codex_home.path(), curated_root.as_path(), "slack").await;
 
     let config = load_plugins_config(codex_home.path()).await;
-    let discoverable_plugins = list_discoverable_plugins(&config, &[]).await.unwrap();
+    let auth = codex_login::CodexAuth::create_dummy_chatgpt_auth_for_testing();
+    let discoverable_plugins = list_discoverable_plugins_with_auth(&config, Some(&auth), &[])
+        .await
+        .unwrap();
 
     assert_eq!(
         discoverable_plugins
@@ -491,7 +497,10 @@ source = "/tmp/{sales_marketplace_name}"
     install_marketplace_plugin(codex_home.path(), sales_marketplace_root.as_path(), "sales").await;
 
     let config = load_plugins_config(codex_home.path()).await;
-    let discoverable_plugins = list_discoverable_plugins(&config, &[]).await.unwrap();
+    let auth = codex_login::CodexAuth::create_dummy_chatgpt_auth_for_testing();
+    let discoverable_plugins = list_discoverable_plugins_with_auth(&config, Some(&auth), &[])
+        .await
+        .unwrap();
 
     assert_eq!(
         discoverable_plugins
