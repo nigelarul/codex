@@ -191,6 +191,29 @@ async fn plugin_auth_projection_hides_dual_surface_mcp_with_chatgpt_apps_route()
 }
 
 #[tokio::test]
+async fn plugin_auth_projection_hides_dual_surface_mcp_with_agent_identity_apps_route() {
+    let codex_home = TempDir::new().unwrap();
+    write_auth_projection_plugin(codex_home.path(), "sample", /*include_app*/ true);
+    write_auth_projection_plugin(codex_home.path(), "docs", /*include_app*/ false);
+    let config = auth_projection_config(codex_home.path(), /*apps_enabled*/ true).await;
+    let manager = PluginsManager::new_with_auth_mode(
+        codex_home.path().to_path_buf(),
+        Some(AuthMode::AgentIdentity),
+    );
+
+    let outcome = manager.plugins_for_config(&config).await;
+
+    assert_eq!(
+        outcome.effective_apps(),
+        vec![AppConnectorId("connector_sample".to_string())]
+    );
+    assert_eq!(
+        sorted_effective_mcp_server_names(&outcome),
+        vec!["docs".to_string()]
+    );
+}
+
+#[tokio::test]
 async fn plugin_auth_projection_keeps_mcp_when_apps_feature_is_disabled() {
     let codex_home = TempDir::new().unwrap();
     write_auth_projection_plugin(codex_home.path(), "sample", /*include_app*/ true);

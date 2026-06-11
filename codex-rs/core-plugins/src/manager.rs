@@ -212,7 +212,7 @@ fn project_plugin_load_outcome_for_auth(
     auth_mode: Option<AuthMode>,
     apps_enabled: bool,
 ) -> PluginLoadOutcome {
-    let apps_route_available = apps_enabled && auth_mode.is_some_and(AuthMode::has_chatgpt_account);
+    let apps_route_available = apps_enabled && auth_mode.is_some_and(AuthMode::uses_codex_backend);
     let mut plugins = outcome.plugins().to_vec();
     for plugin in &mut plugins {
         if apps_route_available {
