@@ -980,7 +980,13 @@ impl FileSystemSandboxPolicy {
             let mut read_only_subpaths: Vec<AbsolutePathBuf> =
                 default_read_only_subpaths_for_writable_root(&root, protect_missing_dot_codex)
                     .into_iter()
-                    .filter(|path| !has_explicit_resolved_path_entry(&resolved_entries, path))
+                    .filter(|path| {
+                        !has_explicit_resolved_path_entry(&resolved_entries, path)
+                            && !explicit_resolved_write_entry_covers_protected_metadata_path(
+                                &resolved_entries,
+                                path,
+                            )
+                    })
                     .collect();
             // Narrower explicit non-write entries carve out broader writable roots.
             // More specific write entries still remain writable because they appear
@@ -1693,10 +1699,46 @@ fn append_default_read_only_entry_if_no_explicit_rule(
         return;
     }
 
+    if explicit_write_entry_covers_protected_metadata_path(entries, &path) {
+        return;
+    }
+
     entries.push(FileSystemSandboxEntry {
         path,
         access: FileSystemAccessMode::Read,
     });
+}
+
+fn explicit_write_entry_covers_protected_metadata_path(
+    entries: &[FileSystemSandboxEntry],
+    path: &FileSystemPath,
+) -> bool {
+    let FileSystemPath::Path {
+        path: protected_path,
+    } = path
+    else {
+        return false;
+    };
+
+    entries.iter().any(|entry| {
+        if !entry.access.can_write() {
+            return false;
+        }
+        let FileSystemPath::Path { path: write_path } = &entry.path else {
+            return false;
+        };
+        protected_path.as_path().starts_with(write_path.as_path())
+            && path_has_protected_metadata_component(write_path.as_path())
+    })
+}
+
+fn path_has_protected_metadata_component(path: &Path) -> bool {
+    path.components().any(|component| {
+        matches!(
+            component,
+            std::path::Component::Normal(name) if metadata_path_name(name).is_some()
+        )
+    })
 }
 
 fn has_explicit_resolved_path_entry(
@@ -1704,6 +1746,17 @@ fn has_explicit_resolved_path_entry(
     path: &AbsolutePathBuf,
 ) -> bool {
     entries.iter().any(|entry| &entry.path == path)
+}
+
+fn explicit_resolved_write_entry_covers_protected_metadata_path(
+    entries: &[ResolvedFileSystemEntry],
+    protected_path: &AbsolutePathBuf,
+) -> bool {
+    entries.iter().any(|entry| {
+        entry.access.can_write()
+            && protected_path.as_path().starts_with(entry.path.as_path())
+            && path_has_protected_metadata_component(entry.path.as_path())
+    })
 }
 
 fn metadata_path_name(name: &OsStr) -> Option<&'static str> {
@@ -2058,6 +2111,71 @@ mod tests {
                 explicit_dot_codex.join("config.toml").as_path(),
                 cwd.path()
             )
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn writable_roots_skip_resolved_worktree_gitdir_when_common_git_has_explicit_write_rule() {
+        let repo = TempDir::new().expect("tempdir");
+        let worktree = repo.path().join("lc_dev");
+        let common_git = repo.path().join(".git");
+        let worktree_gitdir = common_git.join("worktrees").join("lc_dev");
+        fs::create_dir_all(&worktree).expect("create worktree");
+        fs::create_dir_all(&worktree_gitdir).expect("create worktree gitdir");
+        fs::write(
+            worktree.join(".git"),
+            format!("gitdir: {}\n", worktree_gitdir.display()),
+        )
+        .expect("write .git pointer");
+
+        let worktree_root = AbsolutePathBuf::from_absolute_path(
+            worktree.canonicalize().expect("canonicalize worktree"),
+        )
+        .expect("absolute worktree");
+        let explicit_git_write = AbsolutePathBuf::from_absolute_path(
+            common_git.canonicalize().expect("canonicalize common git"),
+        )
+        .expect("absolute common git");
+        let resolved_gitdir = AbsolutePathBuf::from_absolute_path(
+            worktree_gitdir
+                .canonicalize()
+                .expect("canonicalize worktree gitdir"),
+        )
+        .expect("absolute worktree gitdir");
+
+        let policy = FileSystemSandboxPolicy::restricted(vec![
+            FileSystemSandboxEntry {
+                path: FileSystemPath::Special {
+                    value: FileSystemSpecialPath::project_roots(/*subpath*/ None),
+                },
+                access: FileSystemAccessMode::Write,
+            },
+            FileSystemSandboxEntry {
+                path: FileSystemPath::Path {
+                    path: explicit_git_write,
+                },
+                access: FileSystemAccessMode::Write,
+            },
+        ]);
+
+        let writable_roots = policy.get_writable_roots_with_cwd(&worktree);
+        let workspace_root = writable_roots
+            .iter()
+            .find(|root| root.root == worktree_root)
+            .expect("workspace writable root");
+        assert!(
+            workspace_root
+                .read_only_subpaths
+                .contains(&worktree_root.join(".git")),
+            "the worktree .git pointer file should still be protected"
+        );
+        assert!(
+            !workspace_root.read_only_subpaths.contains(&resolved_gitdir),
+            "an explicit write rule for the common .git dir should win over the default resolved worktree gitdir protection"
+        );
+        assert!(
+            policy.can_write_path_with_cwd(resolved_gitdir.join("index.lock").as_path(), &worktree)
         );
     }
 
