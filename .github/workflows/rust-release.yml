@@ -1408,17 +1408,18 @@ jobs:
             return "${publish_status}"
           }
 
-          # Publish independent packages concurrently, but wait for all of
-          # them before publishing the root CLI wrapper.
-          independent_tarballs=(
-            "${platform_tarballs[@]}"
-            "${other_tarballs[@]}"
-          )
-
+          # npm serializes updates to a package's shared packument. Publish the
+          # @openai/codex variants serially while the remaining packages run
+          # concurrently in a second group.
           export prefix
           export -f publish_tarball
-          printf '%s\0' "${independent_tarballs[@]}" |
-            xargs -0 -n1 -P0 bash -c "publish_tarball \"\$1\"" _
+          printf '%s\n' \
+            "${platform_tarballs[*]}" \
+            "${other_tarballs[*]}" |
+            xargs -L1 -P0 bash -c "
+              printf '%s\0' \"\$@\" |
+                xargs -0 -n1 -P1 bash -c 'publish_tarball \"\$1\"' _
+            " _
 
           publish_tarball "${root_tarball}"
           # The SDK depends on this exact root package version.
